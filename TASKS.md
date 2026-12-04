@@ -1,5 +1,7 @@
 # Milestone 1 — Perfect Links (deadline: Oct 30 2026, 23:59)
 
+**Status: finished and submitted (2026-10-30).** Official submission = `2639a22` (`submission/CP3/submission.zip`); official grading feedback: 7/7 tests passed (`submission/CP3/final-feedback.txt`).
+
 Spec: `../info/project/proj_description.md` §1.2, §2.3, §2.4, FAQ. Grading: correctness 3.5/6 (must pass first), performance 2.5/6 (aggregate delivered msgs / fixed time, ranked vs other C/C++ submissions).
 
 ## Hard constraints (checked before every submission)
@@ -17,8 +19,8 @@ Testing Milestone 1 is open (Oct 16 → Oct 30, 23:59): unlimited submissions, o
 - [x] **CP0** (end of Phase 0): bare template → test 0. Expect a fail (no output), but no "setup script failed" → packaging + compiler OK.
 - [x] **CP1** (end of Phase 1, baseline passes local manual run): tests 0–6. Start 4–6 first since they are slow. Any fail → fix before Phase 5.
 - [x] **CP2** (end of Phase 5, after the last kept optimization): tests 0–6 again; optimizations must not break correctness.
-- [ ] **CP3** (Phase 6, the exact zip to be submitted officially): tests 0–6 on that same zip.
-- [ ] Record each checkpoint's results (commit hash, test → 0/1) in the log at the bottom.
+- [x] **CP3** (Phase 6, the exact zip to be submitted officially): tests 0–6 on that same zip.
+- [x] Record each checkpoint's results (commit hash, test → 0/1) in the log at the bottom.
 
 ### Preparing the submission files (Claude does this; the user only uploads)
 Same procedure for every checkpoint and for the official submission. Wrapped in `tools/package.sh <test>` once it exists (Phase 0). `zip` isn't installed, so Python's built-in `zipfile` module is used instead.
@@ -93,10 +95,10 @@ Same procedure for every checkpoint and for the official submission. Wrapped in 
 - [x] Moodle checkpoint **CP2** (tests 0–6) — all passed (2026-10-26, template_cpp at 705160e).
 
 ## Phase 6 — Freeze & submit (Days 6–7, submit by Oct 29 evening, servers get slow near deadlines)
-- [ ] Full Phase 3 matrix passes on the final build; Moodle checkpoint **CP3** (tests 0–6) on the exact zip to submit.
-- [ ] Remove debug prints; stdout minimal.
-- [ ] `tools/package.sh`; unzip into a temp dir, `./build.sh` there, run one stress test from the unzipped copy.
-- [ ] Official **submitting** milestone: one attempt only, `submission.zip` without `test.txt`.
+- [x] Full Phase 3 matrix passes on the final build; Moodle checkpoint **CP3** (tests 0–6) on the exact zip to submit. CP3 all passed; Phase 3 matrix as recorded above (P = 128 M = 100 000 under netem never run).
+- [x] Remove debug prints; stdout minimal (no stdout/stderr output in `src/`).
+- [x] `tools/package.sh`; unzip into a temp dir, `./build.sh` there, run one stress test from the unzipped copy.
+- [x] Official **submitting** milestone: one attempt only, `submission.zip` without `test.txt`. Submitted 2026-10-30 (`2639a22`); result: 7/7 passed, "Overall result: success".
 - [ ] Tag the commit (`m1-submitted`).
 
 ## Understanding checkpoints (final exam tests the project)
@@ -131,6 +133,8 @@ Findings so far (2026-10-25):
 | 2026-10-24 | CP0 | 20cd420 + uncommitted Phase 0 changes | 0: 0 | Setup and build OK; failed only because no `proc0N.output` files exist (expected for the bare template). |
 | 2026-10-25 | CP1 | fc3c7c1 (zip built 2026-10-24 17:15) | 0–6: all 1 | Feedback only says "No Error" per test; stored in `submission/CP1/`. |
 | 2026-10-26 | CP2 | 705160e (template_cpp unchanged since c41b9f9) | 0–6: all 1 | Batching, coalesced bitmap ACKs, recvmmsg/sendmmsg receiver, window scaled by P, hand-rolled logger. Feedback in `submission/CP2/`. |
+| 2026-10-30 | CP3 | 2639a22 (zip identical to `template_cpp/src` at that commit) | 0–6: all 1 | Exact zip submitted officially. Feedback in `submission/CP3/`. |
+| 2026-10-30 | Official | 2639a22 | 0–6: all 1 (7/7) | "Overall result: success" (`submission/CP3/final-feedback.txt`). |
 
 ## Later (after M1)
 - [ ] Milestone 2 FIFO-URB on top of the PL module (Dec 9). Milestone 3 Lattice Agreement (Dec 30).
