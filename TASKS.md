@@ -99,7 +99,7 @@ Same procedure for every checkpoint and for the official submission. Wrapped in 
 - [x] Remove debug prints; stdout minimal (no stdout/stderr output in `src/`).
 - [x] `tools/package.sh`; unzip into a temp dir, `./build.sh` there, run one stress test from the unzipped copy.
 - [x] Official **submitting** milestone: one attempt only, `submission.zip` without `test.txt`. Submitted 2026-10-30 (`2639a22`); result: 7/7 passed, "Overall result: success".
-- [ ] Tag the commit (`m1-submitted`).
+- [x] Tag the commit (`m1-submitted`). Tagged `2639a22`, pushed to origin (2026-12-04).
 
 ## Understanding checkpoints (final exam tests the project)
 - [ ] Can explain: why stubborn links + dedup give PL1–PL3; why `b` is logged before sending; how the window + cumulative ack bounds memory; what happens on SIGSTOP/SIGTERM.
