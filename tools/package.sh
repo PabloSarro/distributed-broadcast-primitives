@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build, clean and zip template_cpp/ contents into submission.zip at the repo root.
-# Usage: tools/package.sh [TEST]   TEST (0-6) also writes test.txt for the Moodle testing milestone;
+# Usage: tools/package.sh [TEST]   TEST (0-4 for M2; M1 had 0-6) also writes test.txt for the Moodle testing milestone;
 #                                  omit it for the official submission (no test.txt).
 set -euo pipefail
 
@@ -8,8 +8,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TPL="$ROOT/template_cpp"
 ZIP="$ROOT/submission.zip"
 
-if [ $# -gt 0 ] && ! [[ "$1" =~ ^[0-6]$ ]]; then
-  echo "TEST must be a single integer 0-6" >&2
+if [ $# -gt 0 ] && ! [[ "$1" =~ ^[0-4]$ ]]; then
+  echo "TEST must be a single integer 0-4" >&2
   exit 1
 fi
 

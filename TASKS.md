@@ -1,3 +1,110 @@
+# Milestone 2 — FIFO-order Uniform Reliable Broadcast (deadline: Wed Dec 9 2026, 23:59)
+
+**Status: planned (2026-12-04), not started.** Milestone 1 is closed below (tag `m1-submitted`).
+
+Spec: `../info/project/proj_description.md` §1.3 (Interface 2, FRB1–FRB5), §2.5, FAQ Q5, Q9–Q11, Q34. Grading: 40 % of the project; correctness 3.5/6 (net delay/loss/reorder, slow and crashed processes, at most a minority crashed), performance 2.5/6 (aggregate `d` lines of **all** processes in a fixed time, no faults, varying number of processes).
+
+Guiding rule: **5 days.** Correct and simple first, then exactly one big optimization (Phase 4), measured and kept only if it wins. Anything that isn't on this list doesn't get built.
+
+## Hard constraints (Milestone 1's list, plus)
+- [ ] Every process broadcasts `1..m` (config = a single line `m`) and delivers from every process **including itself** (Q11: locally, without the network).
+- [ ] `b seq` logged before the message first goes on the wire; `d sender seq` once per message, in FIFO order per sender.
+- [ ] Own messages are delivered only once a majority has them, like everyone else's (uniform agreement: never deliver on broadcast).
+- [ ] Memory independent of `m` and of how far behind a process is (Q34: no-failure tests are large) → only fixed-size per-origin / per-peer state, no per-message queues.
+- [ ] Still: one UDP socket, ≤ 8 msgs/packet, ≤ 8 threads, no busy-waiting, stop network on SIGTERM/SIGINT then only flush the log, credit external code.
+- [ ] **Every design idea cites where it comes from** in a code comment next to the code that implements it (hard requirement from the professors; table below). Code taken from outside also gets its link (§3.1).
+
+## Design (target)
+Majority-ack URB (book, Algorithm 3.5, no failure detector, Q10) + FIFO via a per-origin "next to deliver" counter, rewritten around **per-origin streams** so no message is ever queued:
+- **Threads**: unchanged from M1: main does `sigwait` + shutdown; one worker thread runs a single event loop (poll → `recvmmsg` burst → handle → send/ack → periodic retransmit scan). No locks.
+- **Payloads are never stored** (FAQ Q5): every sender/relayer regenerates the payload from `seq`; the wire still carries `len + payload` (payload-agnostic format).
+- **Per origin `s` (n of them)**: `recvLow_s` + bitset (M1's `RxState`, "have" window `[recvLow, recvLow+W)`), `deliverNext_s`, `stable_s` (all seq < it are held by a majority), `allDone_s` (all seq < it are held **and** known stable by every process). For `s = me`: `recvLow = myNext`.
+- **Per (origin `s`, peer `d`) stream** (n² small structs, ≈ 50 B each): what `d` acked from me for origin `s` (`ackLow` + bitmap), `d`'s stable, `lastSent` (one coarse timer per stream, not per message), and `peerHasLow[s][d]` = highest "`d` has all seq < x" seen in any packet from `d`.
+- **Sending rule (one rule for broadcast, relay and retransmission)**: on stream `(s, d)` send seqs that I have, `d` hasn't acked, inside `d`'s window `[ackLow, ackLow+W)`, batched 8/packet. New ones immediately; unacked ones again after RTO (fixed, 500 ms like M1). Also send a header-only heartbeat on RTO while `d`'s known stable < mine.
+- **Broadcast flow control**: the origin broadcasts `myNext` only while `myNext - deliverNext_me < W` (its own messages must reach a majority first).
+- **Delivery**: `B_s` = majority-th largest of {my `recvLow_s`} ∪ {`peerHasLow[s][k]`}; `stable_s = max(stable_s, B_s, stable in received headers)`; deliver while `deliverNext_s < min(recvLow_s, stable_s)`. Majority = ⌊n/2⌋ + 1 counting myself. O(n) per origin per burst, no per-message counters.
+- **Wire format** (u8 ids, u32 seqs, network order):
+  - DATA: `type=1 | sender | origin | k (0..8) | recvLow | stable | allDone | k × (seq u32 | len u16 | payload)` (15 B header, ≤ 95 B)
+  - ACK: `type=2 | sender | origin | recvLow | stable | W/32 mask words` (cumulative + bitmap like M1; one ACK per (sender, origin) per recv burst).
+- **Window `W`** per origin: start with M1's `windowFor(n)` (3200/(n−1), clamped [32, 256]); retune in Phase 4.
+
+Why it's correct (also for the exam): `d` is counted only once it has `m` (cumulative "have" low), and a process that has `m` keeps sending it on its streams to every peer that hasn't acked it (the relay). Delivery ⇒ majority has `m` ⇒ at least one **correct** process has it (crashes are a minority) ⇒ it reaches every correct process, which then all hold it ⇒ each one sees a majority ⇒ uniform agreement. FIFO: deliver strictly in seq order per origin. No duplication: `deliverNext` only grows. No creation: entries come only from the origin's stream.
+
+Cost: Phase 2 relays every message to everyone: n(n−1) transmissions per broadcast (O(n²), fine for small n, heavy at n = 128). Phase 4 makes relays lazy (O(n) in fault-free runs).
+
+## References (cite in code comments, next to the code that uses each idea)
+Book = C. Cachin, R. Guerraoui, L. Rodrigues, *Introduction to Reliable and Secure Distributed Programming*, 2nd ed., Springer, 2011 (course textbook; local copy `../info/book/`, outside the repo — never commit it). All numbers below checked against the PDF (2026-12-05). Course files are cited by path under `info/`.
+
+| Idea in our code | Source to cite | Where in code |
+|---|---|---|
+| URB spec (URB1–URB4) | Book §3.4.1, Module 3.3 (p. 81); project description §1.3, Interface 2 | file header |
+| URB without a failure detector: relay on first receipt, deliver once `#ack[m] > N/2`; needs N > 2f | Book §3.4.3, Algorithm 3.5 "Majority-Ack Uniform Reliable Broadcast" (p. 84), built on §3.4.2 Algorithm 3.4 "All-Ack URB" (p. 82); `info/exercises/ex1_2.md` Exercise 4; FAQ Q10 | delivery rule, relay/sending rule |
+| Correctness argument (uniform agreement via a correct process in the majority) | Book §3.4.3, "Correctness" paragraph after Algorithm 3.5 | comment above the delivery rule |
+| FIFO: per-origin `next[s]`, deliver in seq order; uniform variant obtained by running it over URB | Book §3.9.2–3.9.3, Module 3.8 and Algorithm 3.12 "Broadcast with Sequence Number" (pp. 101–102); Lecture 3 C1 (FIFO order); FRB5 | `deliverNext_s` (our `pending` = the "have" window, no stored payloads) |
+| Stubborn retransmission + duplicate elimination per stream | Book §2.4.3 Algorithm 2.1 "Retransmit Forever", §2.4.4 Algorithm 2.2 "Eliminate Duplicates" (pp. 35–37); our M1 | streams, receive window |
+| Payloads regenerated from `seq`, never stored | FAQ Q5 (project description) | send path |
+| Majority count with one cumulative "has all seq < x" per peer (instead of a set `ack[m]` per message) | Book Algorithm 3.5 (`#ack[m]`), kept cumulatively like TCP's cumulative ACK, RFC 9293 §3.4 | `peerHasLow`, `B_s` |
+| Sliding window, cumulative ACK + bitmap of out-of-order seqs | Already cited in M1: RFC 9293 §3.4, RFC 4585 §6.2.1; selective ACK, RFC 2018 (https://www.rfc-editor.org/rfc/rfc2018) | streams, ACK format |
+| Majority-th largest value via `std::nth_element` | https://en.cppreference.com/w/cpp/algorithm/nth_element | `B_s` computation |
+| `allDone` watermark (everyone has it → stop resending it) | Book §3.9.6 Algorithm 3.14 "Garbage-Collection of Causal Past" (p. 106; there with a perfect FD, here only to stop sending, never for safety); Lecture 3 Algorithm 1' (gc) | Phase 4 |
+| Lazy relay: non-origins relay only when the origin's progress stalls | Book §3.3.2 Algorithm 3.2 "Lazy Reliable Broadcast" (p. 78; relays when the origin is detected crashed); here a timeout replaces the perfect FD, which is safe because delivery still needs the majority rule of Algorithm 3.5 | Phase 4 |
+| `recvmmsg` bursts | Already in M1 code; https://man7.org/linux/man-pages/man2/recvmmsg.2.html | receive loop |
+
+- [x] Book section/algorithm numbers checked against the PDF (2026-12-05).
+
+## Phase 0 — Setup (Fri Dec 4)
+- [x] Work on branch `m2` (feature branch; merge to `main` at submission). M1 stays at tag `m1-submitted`. Created 2026-12-05.
+- [x] Check Moodle: Testing Milestone 2 is open (Dec 2 → Dec 9, 23:59), **5 tests (0–4)**, `test.txt` with one integer 0–4 (invalid → test 0); 0–2 fast, 3–4 slower. Same zip structure as M1. `package.sh` now accepts 0–4.
+- [ ] Ask on the forum / check (one line): may a relayer regenerate another origin's payload from `seq` (Q5)? If not, store the 4 B payload in the per-origin window (only changes the relayer's send path). Answer needed by the **STOP** marker in Phase 2.
+
+## Phase 1 — Validation tooling (Fri Dec 4 – Sat Dec 5)
+- [ ] `tools/validate_fifo.py LOGSDIR [--crashed ids]`: per process, `b` lines are exactly `1..k` in order; `d` lines: no duplicates, per sender exactly `1, 2, 3, …` (FIFO without gaps), `d s x` ⇒ `s` logged `b x` (no creation); uniform agreement: anything delivered by **any** process (crashed included) is delivered by every non-crashed one; validity: every non-crashed process delivered all of its own `b` lines. Whole lines only. Crashed ids from `stress.log` like `validate_pl.py`.
+- [ ] `run_stress.sh` / `run_plain.sh`: `MODE=fifo` env var (default `perfect`) picks the stress mode, the config format (`m` vs `m 1`) and the validator. `bench.sh`: fifo config `2147483647`, report the sum of `d` lines over **all** outputs / s.
+- [ ] Self-check the validator on handmade bad logs (gap, duplicate, out of order, agreement break).
+
+## Phase 2 — Baseline: eager majority-ack URB + FIFO (Sat Dec 5 – Sun Dec 6)
+- [ ] Config = `m` only; drop the receiver logic. Keep socket, signals, logger, `put/get`, `windowFor`, `recvmmsg` burst loop.
+- [ ] Per-origin state, per-(origin, peer) streams, wire format above (bounds-check every packet, drop malformed).
+- [ ] **STOP — tell the user before writing this step:** the payload-regeneration question (Phase 0) must have an answer here (relay send path for other origins' messages).
+- [ ] Eager relay: every stream sends what the peer lacks (origin included) → plain textbook algorithm.
+- [ ] Delivery rule + local self-delivery; `stable` in headers.
+- [ ] Retransmit scan every 50 ms over active streams only; ACK per (sender, origin) per burst (re-ack duplicates).
+- [ ] Manual 3-process run with `example/configs/fifo-broadcast.config`; then the quick set: P ∈ {3, 10} × M ∈ {100, 1 000} plain + stress + netem; ASan/UBSan stress run (`tools/sanitize.sh`).
+- [ ] Moodle **CP1** (all tests) on the baseline.
+
+## Phase 3 — Correctness matrix (re-run the quick set after every change)
+- [ ] Plain: P ∈ {3, 10, 50, 128} × M ∈ {100, 1 000}; P = 3 and 10 with M = 100 000 (memory flat, RSS ≈ constant).
+- [ ] netem (`tc`): P ∈ {3, 10, 50} × M = 1 000, plain and stress.
+- [ ] Stress (STOP/CONT/TERM, minority TERM'd): P ∈ {3, 5, 10, 50} × M = 1 000; origin TERM'd mid-broadcast; a process SIGSTOP'd 20 s then CONT; M = 2147483647 starts without a huge allocation.
+
+## Phase 4 — The one optimization: lazy relay (Mon Dec 7; only if Phase 2–3 are green by Sun night)
+- [ ] Origin computes `allDone_s` = min over peers of min(acked `recvLow`, acked `stable`) and sends it in its headers.
+- [ ] Non-origin streams for origin `s` stay silent unless `allDone_s` hasn't moved for `T_relay` (≈ 1 s) while I hold seqs ≥ `allDone_s` (origin crashed/slow, or some peer is behind) → then relay from `max(ackLow, allDone_s)` exactly as in Phase 2. Correctness is unchanged (the timeout only decides *when* relays happen, never *whether* deliveries are safe); fault-free runs drop from O(n²) to O(n) packets per message.
+- [ ] Interleaved A/B with `bench.sh` (P ∈ {3, 10, 50, 128}, ≥ 3 × 10 s, medians; WSL noise is large, see M1 findings). Keep only if it wins; re-run Phase 3 quick set + stress with origin TERM'd.
+- [ ] If time is left (optional, in this order, each A/B-measured): retune `W` budget; RTO 500 → 200 ms.
+- [ ] Moodle **CP2**.
+
+## Phase 5 — Freeze & submit (Tue Dec 8; submit by Tue evening, Wed only as buffer)
+- [ ] Freeze; full Phase 3 matrix on the final build; `tools/package.sh <test>` → Moodle **CP3** on the exact zip.
+- [ ] Merge `m2` → `main` (show commit message first), `tools/package.sh` without test → official submission (one attempt). Tag `m2-submitted`.
+- [ ] Record CP results + benchmark numbers below.
+
+## Not doing (unless a test fails because of it)
+Failure detector, adaptive RTO, congestion control, per-message timers, payload storage, multiple worker threads, sender-side `sendmmsg`, compression, separate URB/FIFO/PL classes beyond what keeps the code readable.
+
+## Understanding checkpoints (final exam)
+- [ ] Can explain: why majority-ack gives uniform agreement without a failure detector (and why it needs a correct majority); why own messages wait for a majority; why FIFO needs only `deliverNext` per origin; why memory doesn't grow with `m`; why lazy relay is still correct when the origin crashes.
+
+## M2 benchmark log
+| Date | Change | P | aggregate d-lines/s | Max RSS | Notes |
+|------|--------|---|---------------------|---------|-------|
+
+## M2 Moodle checkpoint log
+| Date | CP | Commit | Results | Notes |
+|------|----|--------|---------|-------|
+
+---
+
 # Milestone 1 — Perfect Links (deadline: Oct 30 2026, 23:59)
 
 **Status: finished and submitted (2026-10-30).** Official submission = `2639a22` (`submission/CP3/submission.zip`); official grading feedback: 7/7 tests passed (`submission/CP3/final-feedback.txt`).
@@ -137,5 +244,5 @@ Findings so far (2026-10-25):
 | 2026-10-30 | Official | 2639a22 | 0–6: all 1 (7/7) | "Overall result: success" (`submission/CP3/final-feedback.txt`). |
 
 ## Later (after M1)
-- [ ] Milestone 2 FIFO-URB on top of the PL module (Dec 9). Milestone 3 Lattice Agreement (Dec 30).
+- [ ] Milestone 3 Lattice Agreement (Dec 30). (Milestone 2: planned at the top of this file.)
 - [ ] Recruiter-facing README once implementations exist.
