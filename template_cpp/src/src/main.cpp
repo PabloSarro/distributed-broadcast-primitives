@@ -121,11 +121,17 @@ uint32_t W = kMinWindow;                   // per-origin window, set in main() b
 // Fixed retransmission timeout (as in M1), how often the retransmission scan runs (also the poll timeout),
 // and how long an origin may stay silent before non-origins suspect it and start relaying (lazy relay).
 constexpr auto kRTO = std::chrono::milliseconds(500);
+// Exponential backoff: each expiry doubles a stream's timeout, up to kMaxRTO; any ACK progress resets it
+// (RFC 6298 §5.5, https://www.rfc-editor.org/rfc/rfc6298#section-5). Without it, under netem (RTT ~400-500 ms,
+// 10% loss) streams resent whole windows every 500 ms and saturated the network.
+constexpr auto kMaxRTO = std::chrono::milliseconds(8000);
 constexpr auto kScanEvery = std::chrono::milliseconds(50);
 constexpr auto kRelayAfter = std::chrono::milliseconds(3000);
-// An origin never stays silent this long toward a peer (header-only keepalive), so peers don't suspect it
-// while it is alive but has nothing new for them (heartbeats, as in Book §2.6.2 Algorithm 2.5).
-constexpr auto kKeepalive = std::chrono::milliseconds(300);
+// An origin never stays silent this long toward a peer that may still hold messages not everyone has
+// (header-only keepalive), so the peer doesn't suspect it while it is alive but has nothing new for it
+// (heartbeats, as in Book §2.6.2 Algorithm 2.5). Half the suspicion timeout. Once the peer knows that all
+// my messages are everywhere (its allDone = my next seq) it cannot suspect me, so keepalives stop.
+constexpr auto kKeepalive = std::chrono::milliseconds(1500);
 
 constexpr unsigned kBurst = 64;            // packets per recvmmsg / ACKs per sendmmsg
 constexpr size_t kSlot = 1500;             // receive buffer per packet (our DATA packets are at most 92 B)
@@ -198,6 +204,7 @@ struct Stream {
   std::bitset<kMaxWindow> acked;  // acked out of order, for seq in [ackLow, ackLow + W), index seq % W
   Clock::time_point lastProgress; // one retransmission timer per stream (as TCP, RFC 6298 §5)
   Clock::time_point lastSent;     // last packet sent on this stream (keepalive)
+  Clock::duration rto = kRTO;     // current retransmission timeout (doubles on expiry, see kMaxRTO)
 };
 
 class Node {
@@ -412,11 +419,12 @@ private:
         Stream &st = stream(s, d);
         // allDone updates only travel here (at most one header per stream per RTO): they are not urgent.
         bool needed = st.sentHigh > st.ackLow || st.peerStable < o.stable || st.peerAllDone < o.allDone;
-        if (!needed || now - st.lastProgress < kRTO) {
-          if (s == me_ && now - st.lastSent >= kKeepalive) sendData(s, d, nullptr, 0);
+        if (!needed || now - st.lastProgress < st.rto) {
+          if (s == me_ && st.peerAllDone < myNext_ && now - st.lastSent >= kKeepalive) sendData(s, d, nullptr, 0);
           continue;
         }
         st.lastProgress = now;
+        st.rto = std::min<Clock::duration>(st.rto * 2, kMaxRTO);
         uint32_t batch[kMaxBatch];
         unsigned k = 0;
         bool sent = false;
@@ -560,6 +568,7 @@ private:
     if (st.sentHigh < st.ackLow) st.sentHigh = st.ackLow;
     if (dataProgress) st.lastProgress = now;
     if (progress) {
+      st.rto = kRTO; // the peer answers: back to the base timeout
       if (s == me_) marksChanged_ = true;
       push(s, d, now); // the window may have opened
     }

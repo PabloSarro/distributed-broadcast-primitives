@@ -49,6 +49,7 @@ Book = C. Cachin, R. Guerraoui, L. Rodrigues, *Introduction to Reliable and Secu
 | Suspect an origin after silence (heartbeats/keepalive) | Book §2.6.2 Algorithm 2.5 "Exclude on Timeout" (p. 51) | `kRelayAfter`, `kKeepalive` |
 | Increase the timeout after each false suspicion | Book §2.6.4 Algorithm 2.7 "Increasing Timeout" (p. 55) | `suspectAfter` |
 | A wrong suspicion only wastes resources | Course exercise session 1–2, Exercise 3 (accuracy violated) | file header |
+| Exponential retransmission backoff | RFC 6298 §5.5 (https://www.rfc-editor.org/rfc/rfc6298#section-5) | `Stream::rto`, `kMaxRTO` |
 | `recvmmsg` bursts | Already in M1 code; https://man7.org/linux/man-pages/man2/recvmmsg.2.html | receive loop |
 
 - [x] Book section/algorithm numbers checked against the PDF (2026-12-05).
@@ -72,7 +73,7 @@ Book = C. Cachin, R. Guerraoui, L. Rodrigues, *Introduction to Reliable and Secu
 - [x] `tools/run_crash.sh`: kill chosen origins mid-broadcast (exercises the relay path).
 - [x] Quick set on both variants after the last change, all 22 runs OK (2026-12-05): plain P ∈ {3, 10, 50, 128} (M = 1 000/100), P = 3 M = 100 000; stress P ∈ {3, 5, 10} M = 1 000 and P = 50 M = 100; crash P = 3 (1 of 3 killed, M = 200 000), P = 50 (9 of 50 killed, M = 2 000), P = 5 (2 killed), P = 10 (3 killed).
 - [x] ASan/UBSan stress run on both variants (`MODE=fifo RELAY_STORES_PAYLOADS=0|1 tools/sanitize.sh`) + crash test on the sanitizer builds: clean (2026-12-05, before the timer fix).
-- [ ] netem (`tc`, needs sudo → user's terminal) on both variants.
+- [x] netem (`tc`, needs sudo → user's terminal) on both variants. Run 1 (2026-12-05, `de51762`): P = 3 plain OK/OK, P = 10 stress OK/OK, crash P = 5 (2 killed) OK/OK; **P = 50 stress M = 100, 120 s: FAIL _YES / FAIL _NO (agreement/completeness only, no safety failure)**: every process ~1 500 of 5 000 delivered, i.e. far too slow. Cause: netem's 1 000-packet queue with 200 ms delay caps lo at ~5 000 packets/s; keepalives every 300 ms to every peer forever (~8 000 packets/s at P = 50) plus a fixed 500 ms RTO below netem's RTT (spurious window resends) saturated it. Fix: keepalive only while the peer may still suspect me (its allDone < my next seq), every 1.5 s; exponential RTO backoff per stream (RFC 6298 §5.5), reset on progress. Run 2 (after fix): P = 50 stress M = 100, 180 s: **OK _YES / OK _NO**.
 - [ ] Moodle **CP1** on the `_YES` zip.
 
 ## Phase 3 — Correctness matrix (re-run the quick set after every change)
@@ -99,6 +100,8 @@ Perfect failure detector (only the suspicion timeout above), adaptive RTO, conge
 ## M2 benchmark log
 | Date | Change | P | aggregate d-lines/s | Max RSS | Notes |
 |------|--------|---|---------------------|---------|-------|
+| 2026-12-05 am | `de51762` _YES / _NO | 3 / 10 / 50 / 128 | 3.24M/3.50M, 2.66M/2.91M, 2.11M/1.82M, 1.34M/1.14M | 4-5 / 7-23 MiB | 20 s, quiet laptop |
+| 2026-12-05 pm | RTO backoff + conditional 1.5 s keepalive: old `de51762` / new _YES / new _NO, interleaved, quiet laptop | 3 / 10 / 50 / 128 | 4.33M/3.96M/3.94M, 2.90M/3.90M/3.72M, 2.89M/2.73M/2.63M, 1.75M/1.78M/1.58M | 4-5 / 4-5 / 7-17 MiB | within run-to-run noise (±10-30%); no regression. Regression 18/18 OK |
 
 ## M2 Moodle checkpoint log
 | Date | CP | Commit | Results | Notes |
